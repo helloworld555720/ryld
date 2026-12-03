@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { FPS, formatTimecode } from "@/lib/timeline";
 import type { ProjectMedia } from "@/lib/media";
+import { editorPanel } from "@/components/editor/panel";
 import { cn } from "@/lib/utils";
 
 type PreviewZoom = "25" | "50" | "69" | "100" | "fit";
@@ -98,10 +99,7 @@ export function EditorPreview({
   };
 
   return (
-    <section
-      aria-labelledby="preview-heading"
-      className="flex min-h-0 min-w-0 flex-col"
-    >
+    <section aria-labelledby="preview-heading" className={editorPanel}>
       <header className="flex h-9 shrink-0 items-center gap-2 border-b px-3">
         <h2 id="preview-heading" className="text-xs font-medium">
           Preview

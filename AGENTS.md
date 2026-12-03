@@ -210,6 +210,7 @@ components/
                            editor-timeline (canvas ruler, playhead, tracks),
                            use-timeline (viewport + playback clock),
                            clip-thumbnails (filmstrip), clip-waveform (audio strip)
+                           panel (the shared rounded-card style of every editor panel)
   auth/                    better-auth-ui components (generated)
   providers.tsx            QueryClient + AuthProvider (client boundary)
 lib/
@@ -788,6 +789,22 @@ those files; re-run the CLI instead.
   `tests/media.test.ts`. `bun run check` was not run in the agent environment (no installs
   allowed); the pure modules were run under a shim and the strip was rendered once in Chromium
   with the real bar output.
+
+- **2026-12-02** — The editor's four panels are now **separate rounded cards with gaps**
+  (owner request, branch `feat/editor-panel-gaps`): Assets, Preview, Inspector and Timeline.
+  They used to sit flush and be divided by hairlines (`border-r`, `border-l`, `border-t`);
+  now each is `editorPanel` from `components/editor/panel.ts` — `bg-card`, `rounded-lg`,
+  `border`, `overflow-hidden` — on the darker page background, and the grid in
+  `video-editor.tsx` carries one `gap-2` between rows and columns plus `p-2` around the lot,
+  so every gutter is the same width. `overflow-hidden` is what makes the corners real: the
+  panel headers and the timeline lane run edge to edge, and without it their square corners
+  stick out past the radius. The style lives in one constant because three files render a
+  panel, and the timeline's `min-w-0` (see 2026-11-24) is part of it, so a panel cannot lose
+  it by being restyled. The timeline's card is now opaque `bg-card` rather than `bg-card/40`,
+  so it reads as the same surface as the others. The placeholder panels lost their
+  `side` prop, which only chose which edge got a hairline. `bun run check` and the browser
+  were not available to the agent; the grid was checked as a static mock with the real theme
+  values.
 
 ## 11. Deferred / follow-ups
 

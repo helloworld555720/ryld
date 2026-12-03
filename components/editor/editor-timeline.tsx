@@ -31,6 +31,7 @@ import {
 } from "react";
 
 import { GainLine } from "@/components/editor/gain-line";
+import { editorPanel } from "@/components/editor/panel";
 import { usePreviewGain } from "@/components/editor/use-preview-gain";
 import { useTimeline } from "@/components/editor/use-timeline";
 import {
@@ -693,10 +694,7 @@ export function EditorTimeline({
    * outside the window (black picture, audio only). The lane clips instead.
    */
   return (
-    <section
-      aria-labelledby="timeline-heading"
-      className="flex min-h-0 min-w-0 flex-col border-t bg-card/40"
-    >
+    <section aria-labelledby="timeline-heading" className={editorPanel}>
       <header className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
         <h2
           id="timeline-heading"

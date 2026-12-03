@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from "react";
 
 import { EditorPreview } from "@/components/editor/editor-preview";
 import { EditorTimeline } from "@/components/editor/editor-timeline";
+import { editorPanel } from "@/components/editor/panel";
 import { Button } from "@/components/ui/button";
 import {
   createInitialTracks,
@@ -45,23 +46,14 @@ function PlaceholderPanel({
   heading,
   icon: Icon,
   description,
-  side,
 }: {
   id: string;
   heading: string;
   icon: LucideIcon;
   description: string;
-  side: "left" | "right";
 }) {
   return (
-    <section
-      aria-labelledby={id}
-      className={
-        side === "left"
-          ? "flex min-h-0 flex-col border-r"
-          : "flex min-h-0 flex-col border-l"
-      }
-    >
+    <section aria-labelledby={id} className={editorPanel}>
       <header className="flex h-9 shrink-0 items-center border-b px-3">
         <h2 id={id} className="text-xs font-medium">
           {heading}
@@ -222,14 +214,15 @@ function EditorBody({ projectId, title, media }: VideoEditorProps) {
         </p>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(14rem,36%)]">
-        <div className="grid min-h-0 grid-cols-[16rem_minmax(0,1fr)_18rem]">
+      {/* The gaps between panels are the page background showing through, so
+       * the same `gap-2` spaces the rows, the columns and the edge padding. */}
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(14rem,36%)] gap-2 p-2">
+        <div className="grid min-h-0 grid-cols-[16rem_minmax(0,1fr)_18rem] gap-2">
           <PlaceholderPanel
             id="assets-heading"
             heading="Assets"
             icon={FolderOpen}
             description="Your media library will live here. There is nothing to import yet."
-            side="left"
           />
 
           <EditorPreview
@@ -244,7 +237,6 @@ function EditorBody({ projectId, title, media }: VideoEditorProps) {
             heading="Inspector"
             icon={SlidersHorizontal}
             description="Clip properties, effects and transitions will live here."
-            side="right"
           />
         </div>
 
