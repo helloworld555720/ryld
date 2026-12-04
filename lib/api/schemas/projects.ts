@@ -68,6 +68,11 @@ export const projectSchema = z
       .catchall(z.unknown()),
     status: z.string().min(1),
     source: projectSourceSchema.nullable().optional(),
+    /**
+     * The group the job belongs to, added upstream 2026-12-04. `null` on jobs
+     * created before groups existed, so it stays optional.
+     */
+    group_id: z.uuid().nullable().optional(),
     /** Echoed by the API since 2026-11-21; older stored jobs may omit it. */
     submit: z.boolean().optional(),
   })

@@ -400,6 +400,122 @@ async function handleCallback(
     : completeFailed(request, provider);
 }
 
+/** A parent row declared by the registry (today: the group a job belongs to). */
+type GroupStep = NonNullable<EndpointMatch["endpoint"]["group"]>;
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+type GroupCreate =
+  | { ok: true; id: string }
+  | { ok: false; response: NextResponse };
+
+/**
+ * Creates the parent row before the main create. The name is generated per
+ * call and need not be unique upstream; a UUID keeps it collision-free and
+ * says nothing about the project it will hold.
+ */
+async function createGroup(
+  group: GroupStep,
+  token: string,
+  requestId: string,
+  startedAt: number,
+): Promise<GroupCreate> {
+  const result = await callUpstream(group.createPath, token, {
+    method: "POST",
+    body: JSON.stringify({ name: crypto.randomUUID() }),
+  });
+
+  if (!result.ok) {
+    log("error", "bff.group_unreachable", {
+      requestId,
+      reason: result.reason,
+      durationMs: Date.now() - startedAt,
+    });
+    return {
+      ok: false,
+      response:
+        result.reason === "timeout"
+          ? errorResponse(504, "TIMEOUT", requestId)
+          : errorResponse(502, "NETWORK", requestId),
+    };
+  }
+
+  const { response } = result;
+
+  if (response.status === 401) {
+    log("warn", "bff.group_unauthorized", { requestId });
+    return {
+      ok: false,
+      response: errorResponse(401, "UNAUTHORIZED", requestId),
+    };
+  }
+
+  if (response.status < 200 || response.status >= 300) {
+    log("error", "bff.group_unexpected_status", {
+      requestId,
+      status: response.status,
+      durationMs: Date.now() - startedAt,
+    });
+    return { ok: false, response: errorResponse(502, "UPSTREAM", requestId) };
+  }
+
+  const parsed = group.createResponse.safeParse(await readJson(response));
+  const id = parsed.success ? (parsed.data as { id?: unknown }).id : undefined;
+
+  if (typeof id !== "string" || id.length === 0) {
+    log("error", "bff.group_unexpected_payload", {
+      requestId,
+      durationMs: Date.now() - startedAt,
+    });
+    return { ok: false, response: errorResponse(502, "UPSTREAM", requestId) };
+  }
+
+  log("info", "bff.group_created", {
+    requestId,
+    status: response.status,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return { ok: true, id };
+}
+
+/**
+ * Best-effort rollback after a failed job create. The API refuses to delete a
+ * group that still has jobs (`409`), so this is safe even when the failure was
+ * ambiguous: a timeout may mean the job was created, and if it was, the group
+ * survives with its link intact. A failed rollback never changes the caller's
+ * error — the job failure is the one that matters.
+ */
+async function deleteGroup(
+  group: GroupStep,
+  groupId: string,
+  token: string,
+  requestId: string,
+): Promise<void> {
+  const path = group.deletePath.replace(":id", encodeURIComponent(groupId));
+  const result = await callUpstream(path, token, { method: "DELETE" });
+
+  if (!result.ok) {
+    log("warn", "bff.group_rollback_failed", {
+      requestId,
+      reason: result.reason,
+    });
+    return;
+  }
+
+  const { status } = result.response;
+  log(status >= 200 && status < 300 ? "info" : "warn", "bff.group_rollback", {
+    requestId,
+    status,
+  });
+}
+
 async function handleJson(
   request: NextRequest,
   match: EndpointMatch,
@@ -419,6 +535,26 @@ async function handleJson(
     body = read.body;
   }
 
+  const group = match.endpoint.group;
+  let groupId: string | undefined;
+
+  if (group) {
+    const created = await createGroup(group, token, requestId, startedAt);
+    if (!created.ok) return created.response;
+
+    groupId = created.id;
+
+    /*
+     * Link the parent into the already-validated body. The request schema
+     * strips unknown keys, so a client-supplied `group_id` was dropped above;
+     * the value that reaches the API can only be the one created here.
+     */
+    body = JSON.stringify({
+      ...(body ? (JSON.parse(body) as Record<string, unknown>) : {}),
+      [group.linkField]: groupId,
+    });
+  }
+
   const result = await callUpstream(buildUpstreamPath(match), token, {
     method: match.endpoint.upstreamMethod ?? match.endpoint.method,
     body,
@@ -431,6 +567,7 @@ async function handleJson(
       reason: result.reason,
       durationMs: Date.now() - startedAt,
     });
+    if (group && groupId) await deleteGroup(group, groupId, token, requestId);
     return result.reason === "timeout"
       ? errorResponse(504, "TIMEOUT", requestId)
       : errorResponse(502, "NETWORK", requestId);
@@ -443,6 +580,7 @@ async function handleJson(
       requestId,
       route: match.endpoint.id,
     });
+    if (group && groupId) await deleteGroup(group, groupId, token, requestId);
     // A fetch call cannot use a sign-in redirect: the browser would follow it
     // and the caller would parse the sign-in page as a result.
     return errorResponse(401, "UNAUTHORIZED", requestId);
@@ -455,15 +593,11 @@ async function handleJson(
       status: response.status,
       durationMs: Date.now() - startedAt,
     });
+    if (group && groupId) await deleteGroup(group, groupId, token, requestId);
     return errorResponse(502, "UPSTREAM", requestId);
   }
 
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    payload = null;
-  }
+  const payload = await readJson(response);
 
   const schema = match.endpoint.response;
   const parsed = schema
@@ -471,6 +605,11 @@ async function handleJson(
     : ({ success: true, data: payload } as const);
 
   if (!parsed.success) {
+    /*
+     * The job exists even though its body is unusable, so the group is left
+     * alone: a delete would answer `409` anyway, and a cascade would orphan
+     * the job. The caller gets the same 502 as before.
+     */
     log("error", "bff.unexpected_payload", {
       requestId,
       route: match.endpoint.id,

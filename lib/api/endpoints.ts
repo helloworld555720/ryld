@@ -8,6 +8,7 @@ import {
   gdriveAccessTokenSchema,
   gdriveConfigSchema,
 } from "@/lib/api/schemas/connections";
+import { groupSchema } from "@/lib/api/schemas/groups";
 import {
   projectCreateSchema,
   projectSchema,
@@ -73,6 +74,23 @@ export interface EndpointEntry {
    * relays free-form input.
    */
   request?: ZodType;
+  /**
+   * A parent row that must exist before the main create (today: a job belongs
+   * to a group). The BFF creates it, links its `id` into the validated body,
+   * and deletes it again if the main call fails. The delete is best-effort:
+   * the API answers `409` for a group that still has jobs, which is exactly
+   * what keeps an ambiguous failure safe.
+   */
+  group?: {
+    /** Upstream create path. `/groups` answers `307`, so the slash is required. */
+    createPath: string;
+    /** Validated create response; only `id` is read. */
+    createResponse: ZodType;
+    /** Upstream delete path; `:id` is replaced with the created id. */
+    deletePath: string;
+    /** Field in the main request body that receives the created id. */
+    linkField: string;
+  };
 }
 
 /** Bootstrap segments only: no percent-encoding, no dots, no slashes. */
@@ -137,6 +155,15 @@ export const BFF_ENDPOINTS: readonly EndpointEntry[] = [
     upstreamPath: "/jobs/",
     request: projectCreateSchema,
     response: projectSchema,
+    // A job belongs to a group. Verified 2026-12-04: `POST /groups/` answers
+    // `201 { id, name, user_id }`, `POST /jobs/` echoes the `group_id` we send,
+    // and `DELETE /groups/{id}` refuses a group that still has jobs (`409`).
+    group: {
+      createPath: "/groups/",
+      createResponse: groupSchema,
+      deletePath: "/groups/:id",
+      linkField: "group_id",
+    },
   },
   /*
    * Google Drive Picker support. The config is public (an API key and a cloud

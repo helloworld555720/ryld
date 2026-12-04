@@ -221,18 +221,42 @@ Grouping is by `type` only: repeated items with the same `type` are treated as *
 accounts of one provider**, never as an upsert. Whether `complete` appends a second account
 or replaces the first is still unverified — the UI renders whatever the list contains.
 
-## Projects (upstream `jobs`, verified 2026-11-17)
+## Groups (verified 2026-12-04)
 
-The UI calls these **projects**; the API calls the same resource **jobs**. The BFF
-rewrites `POST /api/backend/projects` → `POST /jobs/`. The trailing slash matters:
-`/jobs` answers `307` to `/jobs/`, which a server-side `fetch` would have to follow.
+A **group** is the parent a job belongs to. The BFF creates one per project creation;
+the browser never sees or names it.
 
 | Upstream call | Behaviour |
 | --- | --- |
-| `POST /jobs/` | `201` with the created object: `{"input":{"url":"…","type":"youtube"},"output":{"type":"s3"},"submit":false,"id":"<uuid>","status":"draft","source":null}`. Missing or invalid body → `422 {"detail":"Invalid request"}` (a fixed message with no field detail) |
+| `POST /groups` | `307` → `/groups/` — the trailing slash is required |
+| `POST /groups/` | `201` with `{"name":"…","id":"<uuid>","user_id":"<uuid>"}`. The body is `{"name":"<uuid>"}`; `name` need not be unique |
+| `GET /groups/` | `200` with an array of the same shape |
+| `GET /groups/{id}` | `200` with that group; an unknown uuid → `404` |
+| `DELETE /groups/{id}` | `200 {"message":"Group deleted successfully"}` when the group has no jobs; `409 {"detail":"Cannot delete a group that still has associated jobs"}` otherwise |
+
+The `409` is what makes the BFF rollback safe: after an ambiguous job failure (a timeout
+may mean the job *was* created), deleting the group is refused while the job exists, so the
+link is never lost.
+
+## Projects (upstream `jobs`, verified 2026-11-17)
+
+The UI calls these **projects**; the API calls the same resource **jobs**. The BFF
+rewrites `POST /api/backend/projects` → create a group, then `POST /jobs/` with its
+`group_id` (see Groups above). The trailing slash matters on both: `/jobs` and `/groups`
+answer `307`, which a server-side `fetch` with `redirect: "manual"` will not follow.
+
+| Upstream call | Behaviour |
+| --- | --- |
+| `POST /jobs/` | `201` with the created object: `{"input":{"url":"…","type":"youtube"},"output":{"type":"s3"},"group_id":"<uuid>","submit":false,"id":"<uuid>","status":"draft","source":null}`. Missing or invalid body → `422 {"detail":"Invalid request"}` (a fixed message with no field detail) |
 | `GET /jobs/` | `200` with an array of the same shape |
 | `GET /jobs/{id}` | `200` with that one object; the trailing slash is optional (verified 2026-11-21). An unknown uuid → `404 {"detail":"Not Found"}` |
 | `DELETE /jobs/{id}` | `200 {"message":"Job deleted successfully"}` for a `draft`; `409 {"detail":"Job is not in 'draft' state"}` for anything already submitted (verified; not exposed by this app) |
+
+`group_id` was added upstream 2026-12-04 and is **optional**: a job posted without it is
+still `201`, echoing `group_id: null`. This app always creates a group first, so every
+project it creates carries one. The browser body never includes the field —
+`projectCreateSchema` strips unknown keys and the BFF injects the id it just created, so a
+caller cannot point a job at someone else's group.
 
 `GET /jobs/` is what `/projects` renders: one card per item, read server-side. The payload
 carries **no timestamp and no name**, so cards are ordered exactly as the API returns them

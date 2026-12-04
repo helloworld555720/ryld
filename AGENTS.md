@@ -89,6 +89,13 @@ Server Components ──▶ lib/api/server.ts ──▶ API service (same token 
   fields are forwarded to the API's `POST /jobs/`. The API calls the resource a *job*;
   this app never does — the browser path and every identifier here say project, and
   the rename lives in `lib/api/endpoints.ts`.
+- **A project is created inside a group.** Since upstream added groups (2026-12-04),
+  `POST /jobs/` takes a top-level `group_id`. The BFF creates the parent first
+  (`POST /groups/` with a generated UUID name), links the returned id into the validated
+  body, then posts the job; the browser contract is unchanged. If the job call fails, the
+  BFF deletes the group again, best-effort — and the API answers `409` for a group that
+  still has jobs, which is what keeps that rollback safe after an ambiguous timeout. The
+  descriptor lives on the `projects.create` registry entry, not in the browser.
 - **A project is saved as a draft or submitted.** `POST /jobs/` takes a top-level
   `submit` boolean (added upstream 2026-11-21): `true` queues it (`status: "pending"`),
   `false` or omitted leaves `status: "draft"`. The dialog therefore ends in two buttons,
@@ -805,6 +812,21 @@ those files; re-run the CLI instead.
   `side` prop, which only chose which edge got a hairline. `bun run check` and the browser
   were not available to the agent; the grid was checked as a static mock with the real theme
   values.
+
+- **2026-12-04** — Project creation now creates a **group** first. Upstream added
+  `POST /groups/` (`201 {id, name, user_id}`; `/groups` answers `307`, so the slash is
+  required) and `POST /jobs/` accepts a top-level `group_id` (optional upstream: omitted it
+  echoes `null`). The BFF does both hops so the browser contract is unchanged: it posts
+  `/groups/` with a generated UUID name, validates the answer with the new `groupSchema`,
+  links the id into the already-validated job body, then posts `/jobs/`. On any job failure
+  it deletes the group best-effort; the API refuses that with `409` while the group still
+  has jobs, which is exactly why an ambiguous timeout is safe — a created job keeps its
+  group. A 2xx job whose body fails our schema is **not** rolled back, because the job
+  exists. The descriptor is `group` on the `projects.create` entry in
+  `lib/api/endpoints.ts`; `group_id` joined `projectSchema` as `z.uuid().nullable().optional()`
+  so older jobs still parse. Verified live 2026-12-04: create/list/read/delete of a group,
+  the `409` with a linked job, and a draft job created with and without `group_id`; every
+  probe row was deleted. Recorded in `docs/api-inventory.md`.
 
 ## 11. Deferred / follow-ups
 
